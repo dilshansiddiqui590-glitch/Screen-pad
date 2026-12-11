@@ -1,0 +1,1070 @@
+
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CrimsonCast — Serverless Screen Mirror & Touchpad</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- PeerJS for Serverless WebRTC P2P -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        obsidian: '#09090b',
+                        crimson: {
+                            950: '#2a0408',
+                            900: '#450a0f',
+                            800: '#7f1d1d',
+                            600: '#dc2626',
+                            500: '#ef4444',
+                        },
+                        gold: {
+                            300: '#fde047',
+                            400: '#facc15',
+                            500: '#eab308',
+                            600: '#ca8a04',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Prevent mobile pull-to-refresh and accidental scrolling */
+        html, body {
+            overscroll-behavior: none;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+            background-color: #09090b;
+            color: #f4f4f5;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        /* Subtle Carbon/Tech Grid Background */
+        .tech-grid {
+            background-image: 
+                linear-gradient(to right, rgba(220, 38, 38, 0.07) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(220, 38, 38, 0.07) 1px, transparent 1px);
+            background-size: 28px 28px;
+        }
+
+        /* Touchpad Surface Texture */
+        .touchpad-surface {
+            background: radial-gradient(circle at center, #18181b 0%, #0d0d10 100%);
+            background-image: radial-gradient(rgba(234, 179, 8, 0.12) 1px, transparent 1px);
+            background-size: 16px 16px;
+            touch-action: none;
+        }
+
+        /* Scroll Strip Texture */
+        .scroll-strip {
+            background: repeating-linear-gradient(
+                to bottom,
+                #18181b,
+                #18181b 6px,
+                #27272a 6px,
+                #27272a 8px
+            );
+            touch-action: none;
+        }
+
+        /* Tactile Button Press Effect */
+        .tactile-btn:active, .tactile-btn.pressed {
+            transform: translateY(2px) scale(0.985);
+            box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.8);
+        }
+
+        /* Click Ripple Animations on Monitor */
+        @keyframes rippleExpand {
+            0% {
+                transform: translate(-50%, -50%) scale(0.2);
+                opacity: 1;
+            }
+            100% {
+                transform: translate(-50%, -50%) scale(2.6);
+                opacity: 0;
+            }
+        }
+
+        .click-ripple {
+            position: absolute;
+            width: 44px;
+            height: 44px;
+            border-radius: 9999px;
+            pointer-events: none;
+            animation: rippleExpand 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            z-index: 50;
+        }
+
+        .ripple-left {
+            border: 3px solid #facc15;
+            background: rgba(250, 204, 21, 0.25);
+            box-shadow: 0 0 15px rgba(250, 204, 21, 0.7);
+        }
+
+        .ripple-right {
+            border: 3px solid #ef4444;
+            background: rgba(239, 68, 68, 0.25);
+            box-shadow: 0 0 15px rgba(239, 68, 68, 0.7);
+        }
+
+        /* Custom Range Slider */
+        input[type="range"] {
+            accent-color: #eab308;
+        }
+    </style>
+</head>
+<body class="tech-grid flex flex-col justify-between h-full w-full">
+
+    <!-- ==================== GLOBAL TOAST / NOTIFICATION ==================== -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center gap-2 w-11/12 max-w-md"></div>
+
+    <!-- ==================== 1. ROLE SELECTION SCREEN ==================== -->
+    <main id="screen-role" class="flex-1 flex flex-col justify-between p-4 sm:p-6 max-w-xl mx-auto w-full overflow-y-auto">
+        <!-- Header -->
+        <header class="flex items-center justify-between pt-2">
+            <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-crimson-600 to-crimson-950 border border-gold-500/40 flex items-center justify-center shadow-lg shadow-crimson-900/40">
+                    <svg class="w-5 h-5 text-gold-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="font-extrabold text-lg tracking-tight text-white leading-none">
+                        CRIMSON<span class="text-gold-400">CAST</span>
+                    </h1>
+                    <p class="text-[11px] text-zinc-400 font-medium tracking-wider uppercase mt-0.5">Serverless P2P Mirror & Trackpad</p>
+                </div>
+            </div>
+
+            <!-- Hindi/Hinglish Guide Button -->
+            <button onclick="toggleHelpModal(true)" class="px-3 py-2 rounded-xl bg-zinc-900/90 border border-gold-500/30 text-gold-400 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-800 active:scale-95 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <span>Setup Guide</span>
+            </button>
+        </header>
+
+        <!-- Center Cards -->
+        <div class="my-auto py-4 space-y-4">
+            <div class="text-center space-y-1 mb-2">
+                <h2 class="text-xl sm:text-2xl font-bold text-white">Apne Phone Ka Role Chunein</h2>
+                <p class="text-xs sm:text-sm text-zinc-400">Bina kisi server ya backend ke dono phones ko direct connect karein</p>
+            </div>
+
+            <!-- Role 1: Host & Touchpad (Phone 1) -->
+            <button onclick="selectRole('host')" class="w-full text-left group relative overflow-hidden rounded-2xl bg-gradient-to-br from-zinc-900 via-zinc-900 to-crimson-950/60 border border-crimson-600/40 hover:border-gold-400/70 p-5 transition-all shadow-xl shadow-black/60 active:scale-[0.99]">
+                <div class="flex items-start justify-between gap-4">
+                    <div class="space-y-1.5">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-crimson-600/20 text-crimson-400 border border-crimson-500/30">
+                            PHONE 1 • MERA PHONE
+                        </span>
+                        <h3 class="text-lg sm:text-xl font-bold text-white group-hover:text-gold-400 transition-colors">
+                            Host Screen & Touchpad
+                        </h3>
+                        <p class="text-xs text-zinc-400 leading-relaxed">
+                            Is phone ki screen cast hogi aur yeh phone ek <span class="text-zinc-200 font-medium">Laptop Touchpad (Left/Right Click + Scroll)</span> ban jayega.
+                        </p>
+                    </div>
+                    <div class="w-12 h-12 rounded-2xl bg-crimson-950 border border-crimson-500/40 flex items-center justify-center shrink-0 text-gold-400 group-hover:scale-110 transition-transform">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+                        </svg>
+                    </div>
+                </div>
+            </button>
+
+            <!-- Role 2: Monitor & Cursor View (Phone 2) -->
+            <button onclick="selectRole('monitor')" class="w-full text-left group relative overflow-hidden rounded-2xl bg-gradient-to-br from-zinc-900 via-zinc-900 to-amber-950/30 border border-gold-500/30 hover:border-gold-400 p-5 transition-all shadow-xl shadow-black/60 active:scale-[0.99]">
+                <div class="flex items-start justify-between gap-4">
+                    <div class="space-y-1.5">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-gold-500/15 text-gold-400 border border-gold-500/30">
+                            PHONE 2 • DUSRA PHONE
+                        </span>
+                        <h3 class="text-lg sm:text-xl font-bold text-white group-hover:text-gold-400 transition-colors">
+                            Monitor & Cursor Display
+                        </h3>
+                        <p class="text-xs text-zinc-400 leading-relaxed">
+                            Is phone par Phone 1 ki live screen dikhegi aur aapka <span class="text-zinc-200 font-medium">Virtual Mouse Cursor</span> real-time move karega.
+                        </p>
+                    </div>
+                    <div class="w-12 h-12 rounded-2xl bg-zinc-950 border border-gold-500/40 flex items-center justify-center shrink-0 text-gold-400 group-hover:scale-110 transition-transform">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"/>
+                        </svg>
+                    </div>
+                </div>
+            </button>
+        </div>
+
+        <!-- Footer Info -->
+        <footer class="text-center pb-2">
+            <p class="text-[11px] text-zinc-500">
+                100% Serverless WebRTC Peer-to-Peer • Same Wi-Fi ya Mobile Hotspot par best speed milti hai
+            </p>
+        </footer>
+    </main>
+
+    <!-- ==================== 2. PHONE 1: HOST LOBBY (WAITING FOR PHONE 2) ==================== -->
+    <section id="screen-host-lobby" class="hidden flex-1 flex flex-col justify-between p-5 max-w-md mx-auto w-full">
+        <div class="flex items-center justify-between">
+            <button onclick="resetToHome()" class="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-800">
+                ← Back
+            </button>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-crimson-950 text-crimson-400 border border-crimson-700/50">
+                PHONE 1 • HOST
+            </span>
+        </div>
+
+        <div class="my-auto bg-zinc-900/90 border border-crimson-600/30 rounded-3xl p-6 text-center space-y-5 shadow-2xl">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-crimson-950 border border-gold-500/40 flex items-center justify-center">
+                <span class="relative flex h-4 w-4">
+                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-gold-400 opacity-75"></span>
+                    <span class="relative inline-flex rounded-full h-4 w-4 bg-gold-500"></span>
+                </span>
+            </div>
+
+            <div class="space-y-1">
+                <h2 class="text-lg font-bold text-white">Room Code Taiyaar Hai</h2>
+                <p class="text-xs text-zinc-400">Dusre phone (Phone 2) me yeh 4-digit code daalein:</p>
+            </div>
+
+            <!-- 4-Digit Room Code Display -->
+            <div class="bg-obsidian border-2 border-gold-500/50 rounded-2xl py-4 px-6 flex items-center justify-center gap-3">
+                <span id="host-room-code" class="font-mono text-4xl sm:text-5xl font-extrabold tracking-[0.25em] text-gold-400 pl-2">
+                    ----
+                </span>
+            </div>
+
+            <div id="host-lobby-status" class="text-xs text-zinc-400 flex items-center justify-center gap-2">
+                <svg class="animate-spin h-4 w-4 text-crimson-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+                <span>PeerJS network se connect ho raha hai...</span>
+            </div>
+
+            <!-- Option to Open Touchpad Immediately for Testing -->
+            <div class="pt-2 border-t border-zinc-800/80">
+                <button onclick="enterTouchpadUI(true)" class="w-full py-2.5 px-4 rounded-xl bg-zinc-800/70 hover:bg-zinc-800 text-zinc-300 text-xs font-medium transition">
+                    Preview Touchpad UI (Without Phone 2)
+                </button>
+            </div>
+        </div>
+
+        <div class="text-center text-[11px] text-zinc-500">
+            Connect hote hi screen share permission popup aayega
+        </div>
+    </section>
+
+    <!-- ==================== 3. PHONE 1: LAPTOP TOUCHPAD & HOST CONTROLLER ==================== -->
+    <section id="screen-host-touchpad" class="hidden flex-1 flex flex-col h-full w-full bg-obsidian overflow-hidden">
+        <!-- Top Control Bar -->
+        <div class="bg-zinc-950 border-b border-crimson-900/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <!-- Status & Stream Type -->
+            <div class="flex items-center gap-2">
+                <span id="tp-conn-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]"></span>
+                <span id="tp-conn-label" class="text-xs font-bold text-zinc-200 font-mono">CONNECTED</span>
+                <span id="tp-stream-badge" class="text-[10px] px-2 py-0.5 rounded bg-crimson-950 text-crimson-300 border border-crimson-700/40 font-semibold">
+                    No Stream
+                </span>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex items-center gap-1.5">
+                <button onclick="startScreenCapture()" class="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-crimson-600 to-crimson-800 hover:from-crimson-500 hover:to-crimson-700 text-white text-[11px] font-bold border border-gold-500/30 shadow active:scale-95 transition flex items-center gap-1">
+                    <svg class="w-3.5 h-3.5 text-gold-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                    </svg>
+                    <span>Share Screen</span>
+                </button>
+                <button onclick="resetToHome()" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white text-[11px] font-semibold border border-zinc-800">
+                    Exit
+                </button>
+            </div>
+        </div>
+
+        <!-- Sensitivity & Quick Tools Sub-bar -->
+        <div class="bg-zinc-900/70 border-b border-zinc-800/80 px-3 py-1.5 flex items-center justify-between gap-3 shrink-0">
+            <div class="flex items-center gap-2 flex-1 max-w-xs">
+                <span class="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">Speed</span>
+                <input id="sensitivity-slider" type="range" min="0.6" max="3.5" step="0.1" value="1.6" class="w-full h-1.5 bg-zinc-800 rounded-lg cursor-pointer">
+                <span id="sensitivity-val" class="text-[11px] font-mono text-gold-400 w-7 text-right">1.6x</span>
+            </div>
+            <button onclick="sendCenterCursor()" class="px-2.5 py-1 rounded-md bg-zinc-800/90 border border-zinc-700 text-[10px] font-semibold text-gold-400 active:scale-95">
+                Center Cursor
+            </button>
+        </div>
+
+        <!-- LAPTOP TOUCHPAD DECK -->
+        <div class="flex-1 flex flex-col p-2.5 sm:p-3 gap-2.5 overflow-hidden">
+            
+            <!-- TOP TACTILE BUTTONS: LEFT CLICK & RIGHT CLICK (ThinkPad / Classic Laptop Style) -->
+            <div class="grid grid-cols-2 gap-2.5 h-14 sm:h-16 shrink-0">
+                <button id="btn-left-click" 
+                    class="tactile-btn rounded-xl bg-gradient-to-b from-zinc-800 to-zinc-900 border-2 border-gold-500/40 active:border-gold-400 flex flex-col items-center justify-center shadow-lg">
+                    <span class="text-xs sm:text-sm font-extrabold tracking-wider text-gold-400">LEFT CLICK</span>
+                    <span class="text-[9px] text-zinc-400 font-mono">Primary / Tap</span>
+                </button>
+
+                <button id="btn-right-click" 
+                    class="tactile-btn rounded-xl bg-gradient-to-b from-zinc-800 to-zinc-900 border-2 border-crimson-500/40 active:border-crimson-400 flex flex-col items-center justify-center shadow-lg">
+                    <span class="text-xs sm:text-sm font-extrabold tracking-wider text-crimson-400">RIGHT CLICK</span>
+                    <span class="text-[9px] text-zinc-400 font-mono">Context / 2-Finger</span>
+                </button>
+            </div>
+
+            <!-- MAIN TRACKPAD + RIGHT EDGE VERTICAL SCROLL WHEEL -->
+            <div class="flex-1 flex gap-2.5 min-h-0">
+                
+                <!-- Multi-Touch Trackpad Surface -->
+                <div id="trackpad-area" class="touchpad-surface flex-1 rounded-2xl border-2 border-zinc-800 hover:border-zinc-700 relative flex flex-col items-center justify-center overflow-hidden shadow-inner">
+                    <!-- Decorative Corner Brackets -->
+                    <div class="absolute top-3 left-3 w-3 h-3 border-t-2 border-l-2 border-gold-500/30 rounded-tl"></div>
+                    <div class="absolute top-3 right-3 w-3 h-3 border-t-2 border-r-2 border-gold-500/30 rounded-tr"></div>
+                    <div class="absolute bottom-3 left-3 w-3 h-3 border-b-2 border-l-2 border-crimson-500/30 rounded-bl"></div>
+                    <div class="absolute bottom-3 right-3 w-3 h-3 border-b-2 border-r-2 border-crimson-500/30 rounded-br"></div>
+
+                    <!-- Center Subtle Watermark -->
+                    <div class="pointer-events-none text-center opacity-35 space-y-1 px-4">
+                        <svg class="w-8 h-8 mx-auto text-gold-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11"/>
+                        </svg>
+                        <p class="text-xs font-bold tracking-widest uppercase text-zinc-300">Touchpad Area</p>
+                        <p class="text-[10px] text-zinc-400">1-Finger Move • Tap = Left Click • 2-Finger Tap = Right Click</p>
+                    </div>
+
+                    <!-- Live Finger Feedback Dot -->
+                    <div id="finger-indicator" class="hidden absolute w-10 h-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-gold-400/70 bg-gold-400/15 pointer-events-none shadow-[0_0_15px_rgba(250,204,21,0.4)]"></div>
+                </div>
+
+                <!-- Right Side Dedicated Scroll Strip -->
+                <div class="w-14 sm:w-16 flex flex-col gap-1.5 shrink-0">
+                    <!-- Scroll Up Quick Button -->
+                    <button onclick="sendScroll(-120)" class="h-10 rounded-xl bg-zinc-900 border border-zinc-700/80 active:bg-crimson-950 active:border-gold-400 flex items-center justify-center text-gold-400 shadow">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/>
+                        </svg>
+                    </button>
+
+                    <!-- Vertical Touch Scroll Strip -->
+                    <div id="scroll-strip-area" class="scroll-strip flex-1 rounded-xl border-2 border-zinc-800 relative flex flex-col items-center justify-center overflow-hidden">
+                        <span class="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest [writing-mode:vertical-rl] rotate-180 pointer-events-none">
+                            SCROLL
+                        </span>
+                    </div>
+
+                    <!-- Scroll Down Quick Button -->
+                    <button onclick="sendScroll(120)" class="h-10 rounded-xl bg-zinc-900 border border-zinc-700/80 active:bg-crimson-950 active:border-gold-400 flex items-center justify-center text-gold-400 shadow">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
+                        </svg>
+                    </button>
+                </div>
+
+            </div>
+        </div>
+    </section>
+
+    <!-- ==================== 4. PHONE 2: MONITOR CONNECT SCREEN ==================== -->
+    <section id="screen-monitor-connect" class="hidden flex-1 flex flex-col justify-between p-5 max-w-md mx-auto w-full">
+        <div class="flex items-center justify-between">
+            <button onclick="resetToHome()" class="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-800">
+                ← Back
+            </button>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-amber-950/60 text-gold-400 border border-gold-500/40">
+                PHONE 2 • MONITOR
+            </span>
+        </div>
+
+        <div class="my-auto bg-zinc-900/90 border border-gold-500/30 rounded-3xl p-6 space-y-5 shadow-2xl">
+            <div class="text-center space-y-1">
+                <h2 class="text-xl font-bold text-white">Phone 1 Se Connect Karein</h2>
+                <p class="text-xs text-zinc-400">Phone 1 ki screen par dikh raha 4-digit code enter karein</p>
+            </div>
+
+            <div class="space-y-3">
+                <input id="input-room-code" type="tel" maxlength="4" placeholder="1234" 
+                    class="w-full text-center font-mono text-4xl font-extrabold tracking-[0.3em] py-4 px-4 rounded-2xl bg-obsidian border-2 border-zinc-700 focus:border-gold-400 focus:outline-none text-gold-400 placeholder-zinc-700">
+                
+                <button id="btn-connect-monitor" onclick="connectToHost()" 
+                    class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-crimson-600 via-crimson-700 to-crimson-800 hover:from-crimson-500 hover:to-crimson-700 text-white font-bold text-sm tracking-wide border border-gold-400/40 shadow-lg shadow-crimson-950/80 active:scale-[0.98] transition">
+                    CONNECT & VIEW SCREEN
+                </button>
+            </div>
+
+            <div id="monitor-connect-status" class="text-center text-xs text-zinc-400 min-h-[20px]"></div>
+        </div>
+
+        <div class="text-center text-[11px] text-zinc-500">
+            Tip: Better view ke liye Phone 2 ko Landscape (horizontal) mode me rakhein
+        </div>
+    </section>
+
+    <!-- ==================== 5. PHONE 2: FULLSCREEN MONITOR & VIRTUAL CURSOR ==================== -->
+    <section id="screen-monitor-view" class="hidden fixed inset-0 bg-black z-40 flex items-center justify-center overflow-hidden">
+        
+        <!-- Video Stage Container (Maintains exact overlay alignment) -->
+        <div id="monitor-stage" class="relative w-full h-full flex items-center justify-center bg-black overflow-hidden">
+            
+            <!-- Live WebRTC Video Feed from Phone 1 -->
+            <video id="remote-video" autoplay playsinline class="w-full h-full object-contain pointer-events-none"></video>
+
+            <!-- Waiting Placeholder if video stream hasn't started yet -->
+            <div id="video-waiting-overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-obsidian/90 text-center p-6 space-y-3">
+                <div class="w-12 h-12 rounded-2xl bg-crimson-950 border border-gold-500/40 flex items-center justify-center animate-pulse">
+                    <svg class="w-6 h-6 text-gold-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                    </svg>
+                </div>
+                <h3 class="text-base font-bold text-white">Touchpad Connected!</h3>
+                <p class="text-xs text-zinc-400 max-w-xs">
+                    Phone 1 par <span class="text-gold-400 font-semibold">"Share Screen"</span> dabate hi yahan screen dikhne lagegi. Aap abhi bhi cursor move karke test kar sakte hain!
+                </p>
+            </div>
+
+            <!-- Scroll Indicator Toast on Monitor -->
+            <div id="monitor-scroll-badge" class="hidden absolute right-5 top-1/2 -translate-y-1/2 bg-zinc-950/90 border border-gold-400/50 text-gold-400 px-3 py-2 rounded-xl text-xs font-mono font-bold shadow-xl pointer-events-none z-40">
+                SCROLL ↕
+            </div>
+
+            <!-- HIGH-VISIBILITY CUSTOM VIRTUAL MOUSE CURSOR -->
+            <div id="virtual-cursor" style="left: 50%; top: 50%;" class="absolute pointer-events-none z-50 transition-transform duration-75 ease-out will-change-transform">
+                <!-- Glowing Crisp SVG Pointer -->
+                <svg class="w-7 h-7 sm:w-8 sm:h-8 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M5.5 3.5L23.5 14.5L14.5 17L10.5 24.5L5.5 3.5Z" fill="#FACC15" stroke="#09090B" stroke-width="2.2" stroke-linejoin="round"/>
+                    <path d="M7.5 6.8L19.2 14L13.3 15.6L10.6 20.6L7.5 6.8Z" fill="#EF4444" fill-opacity="0.35"/>
+                </svg>
+            </div>
+        </div>
+
+        <!-- Floating Auto-Hiding HUD Controls -->
+        <div id="monitor-hud" class="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none z-50 transition-opacity duration-300">
+            <div class="pointer-events-auto flex items-center gap-2 bg-zinc-950/85 backdrop-blur-md border border-zinc-800 px-3 py-1.5 rounded-full">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span class="text-[11px] font-mono font-bold text-zinc-200">LIVE MIRROR</span>
+            </div>
+
+            <div class="pointer-events-auto flex items-center gap-2">
+                <button onclick="toggleFullScreen()" class="px-3 py-1.5 rounded-full bg-zinc-950/85 backdrop-blur-md border border-gold-500/40 text-gold-400 text-xs font-semibold shadow-lg active:scale-95">
+                    ⛶ Fullscreen
+                </button>
+                <button onclick="resetToHome()" class="px-3 py-1.5 rounded-full bg-crimson-950/90 backdrop-blur-md border border-crimson-600/50 text-crimson-200 text-xs font-semibold shadow-lg active:scale-95">
+                    Disconnect
+                </button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ==================== 6. HINDI / HINGLISH SETUP & BROWSER GUIDE MODAL ==================== -->
+    <div id="help-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-zinc-900 border border-gold-500/40 rounded-3xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-950">
+                <h3 class="font-bold text-base text-gold-400">Zaroori Jankari (Hinglish Guide)</h3>
+                <button onclick="toggleHelpModal(false)" class="w-8 h-8 rounded-full bg-zinc-800 text-zinc-300 flex items-center justify-center font-bold">✕</button>
+            </div>
+            
+            <div class="p-5 overflow-y-auto space-y-4 text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                <div class="p-3.5 rounded-2xl bg-crimson-950/50 border border-crimson-700/40 space-y-1">
+                    <h4 class="font-bold text-crimson-300">1. HTTPS (Secure Connection) Zaroori Hai!</h4>
+                    <p class="text-xs text-zinc-300">
+                        Mobile browsers (Chrome/Edge) me Camera aur Screen Share (<code class="text-gold-400">getDisplayMedia</code>) sirf <strong>HTTPS</strong> websites par kaam karta hai. Agar aap is file ko direct phone storage se open karenge to screen share block ho sakta hai.
+                    </p>
+                </div>
+
+                <div class="space-y-1.5">
+                    <h4 class="font-bold text-white">2. Free me Online Kaise Host Karein (1 Minute Me):</h4>
+                    <ul class="list-disc pl-5 space-y-1 text-xs text-zinc-400">
+                        <li>Is file ko save karein (<code class="text-zinc-200">index.html</code>).</li>
+                        <li><strong>Netlify Drop</strong> (app.netlify.com/drop) ya <strong>GitHub Pages</strong> par upload karein — aapko turant ek free <code class="text-gold-400">https://...</code> link mil jayega.</li>
+                        <li>Dono phones me wahi link Chrome me kholein aur "Add to Home Screen" karke App jaisa use karein!</li>
+                    </ul>
+                </div>
+
+                <div class="space-y-1.5">
+                    <h4 class="font-bold text-white">3. Android Mobile Browser Limitation Note:</h4>
+                    <p class="text-xs text-zinc-400">
+                        Kuch Android Chrome versions me <code class="text-zinc-200">getDisplayMedia</code> restricted hota hai. Agar aapka phone screen capture support nahi karta, to yeh app automatically ek <strong>Simulated Demo Screen</strong> cast kar dega taaki aap touchpad aur cursor ko test kar sakein. Full system-wide screen capture + remote touch control ke liye is web app ko <strong>Android WebView / Capacitor APK</strong> me wrap karke Android Accessibility API ke saath use kiya ja sakta hai.
+                    </p>
+                </div>
+            </div>
+
+            <div class="p-4 border-t border-zinc-800 bg-zinc-950 text-right">
+                <button onclick="toggleHelpModal(false)" class="px-5 py-2 rounded-xl bg-gold-500 text-black font-bold text-xs">
+                    Samajh Gaya
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== JAVASCRIPT LOGIC (PEERJS + TOUCHPAD + CURSOR ENGINE) ==================== -->
+    <script>
+        // --- GLOBAL STATE ---
+        const PEER_PREFIX = 'crimson-cast-';
+        let peer = null;
+        let dataConn = null;
+        let mediaConn = null;
+        let localStream = null;
+        let currentRole = null; // 'host' or 'monitor'
+        let roomCode = '';
+
+        // Cursor coordinates on Monitor (in percentage 0 to 100)
+        let cursorX = 50;
+        let cursorY = 50;
+
+        // Touchpad tracking state
+        let lastTouchX = null;
+        let lastTouchY = null;
+        let touchStartTime = 0;
+        let touchMoved = false;
+        let maxTouches = 0;
+        let lastScrollY = null;
+        let scrollBadgeTimeout = null;
+
+        // --- UI NAVIGATION HELPERS ---
+        function showScreen(screenId) {
+            const screens = [
+                'screen-role',
+                'screen-host-lobby',
+                'screen-host-touchpad',
+                'screen-monitor-connect',
+                'screen-monitor-view'
+            ];
+            screens.forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(screenId).classList.remove('hidden');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const borderClass = type === 'error' ? 'border-crimson-500 text-crimson-200' : 'border-gold-400/60 text-gold-300';
+            toast.className = `px-4 py-2.5 rounded-xl bg-zinc-950/95 border ${borderClass} text-xs font-semibold shadow-2xl backdrop-blur-md transition-all duration-300`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-10px)';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        function toggleHelpModal(show) {
+            const modal = document.getElementById('help-modal');
+            if (show) modal.classList.remove('hidden');
+            else modal.classList.add('hidden');
+        }
+
+        function resetToHome() {
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
+            if (mediaConn) { mediaConn.close(); mediaConn = null; }
+            if (dataConn) { dataConn.close(); dataConn = null; }
+            if (peer) { peer.destroy(); peer = null; }
+            currentRole = null;
+            showScreen('screen-role');
+        }
+
+        // --- ROLE SELECTION ---
+        function selectRole(role) {
+            currentRole = role;
+            if (role === 'host') {
+                initHost();
+            } else {
+                showScreen('screen-monitor-connect');
+                document.getElementById('input-room-code').focus();
+            }
+        }
+
+        // ==================== PHONE 1: HOST & TOUCHPAD LOGIC ====================
+        function initHost() {
+            showScreen('screen-host-lobby');
+            // Generate random 4-digit room code
+            roomCode = Math.floor(1000 + Math.random() * 9000).toString();
+            document.getElementById('host-room-code').textContent = roomCode;
+
+            const statusEl = document.getElementById('host-lobby-status');
+            statusEl.innerHTML = `<span class="text-gold-400">Initializing P2P Room ${roomCode}...</span>`;
+
+            // Initialize PeerJS with custom ID
+            peer = new Peer(PEER_PREFIX + roomCode, {
+                debug: 1
+            });
+
+            peer.on('open', (id) => {
+                statusEl.innerHTML = `<span class="text-emerald-400 font-semibold">● Ready! Phone 2 ke connect hone ka intezaar hai...</span>`;
+            });
+
+            peer.on('connection', (conn) => {
+                dataConn = conn;
+                showToast('Phone 2 Connected! Touchpad Active.', 'info');
+                setupHostDataConnection(conn);
+                enterTouchpadUI(false);
+                // Automatically prompt screen capture when Phone 2 connects
+                setTimeout(() => startScreenCapture(), 400);
+            });
+
+            peer.on('error', (err) => {
+                console.error('PeerJS Host Error:', err);
+                statusEl.innerHTML = `<span class="text-crimson-400">Error: ${err.type}. Retrying...</span>`;
+                if (err.type === 'unavailable-id') {
+                    setTimeout(initHost, 800);
+                }
+            });
+        }
+
+        function setupHostDataConnection(conn) {
+            conn.on('open', () => {
+                updateHostConnectionUI(true);
+            });
+            conn.on('close', () => {
+                updateHostConnectionUI(false);
+                showToast('Phone 2 disconnected', 'error');
+            });
+        }
+
+        function updateHostConnectionUI(connected) {
+            const dot = document.getElementById('tp-conn-dot');
+            const label = document.getElementById('tp-conn-label');
+            if (connected) {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]';
+                label.textContent = `ROOM ${roomCode}`;
+            } else {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-crimson-500';
+                label.textContent = 'OFFLINE';
+            }
+        }
+
+        function enterTouchpadUI(isPreview = false) {
+            showScreen('screen-host-touchpad');
+            if (isPreview) {
+                document.getElementById('tp-conn-dot').className = 'w-2.5 h-2.5 rounded-full bg-gold-400';
+                document.getElementById('tp-conn-label').textContent = 'PREVIEW MODE';
+            }
+        }
+
+        // Capture Screen via getDisplayMedia (with Canvas Simulation Fallback for unsupported mobile browsers)
+        async function startScreenCapture() {
+            const badge = document.getElementById('tp-stream-badge');
+
+            try {
+                if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+                    localStream = await navigator.mediaDevices.getDisplayMedia({
+                        video: {
+                            cursor: 'never',
+                            frameRate: { ideal: 30, max: 60 }
+                        },
+                        audio: false
+                    });
+                    badge.textContent = 'LIVE SCREEN';
+                    badge.className = 'text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-600/40 font-semibold';
+                    showToast('Screen Cast Shuru Ho Gaya!', 'info');
+                } else {
+                    throw new Error('getDisplayMedia not supported on this mobile browser');
+                }
+            } catch (err) {
+                console.warn('Screen capture fallback triggered:', err);
+                showToast('Browser ne direct screen capture block kiya — Demo Screen Stream bhej rahe hain', 'info');
+                localStream = createSimulatedPhoneStream();
+                badge.textContent = 'DEMO STREAM';
+                badge.className = 'text-[10px] px-2 py-0.5 rounded bg-amber-950 text-gold-400 border border-gold-500/40 font-semibold';
+            }
+
+            // Send MediaStream to Phone 2 via WebRTC Call
+            if (localStream && peer && dataConn && dataConn.peer) {
+                mediaConn = peer.call(dataConn.peer, localStream);
+            }
+
+            // Handle user stopping screen share from browser bar
+            if (localStream) {
+                const videoTrack = localStream.getVideoTracks()[0];
+                if (videoTrack) {
+                    videoTrack.onended = () => {
+                        badge.textContent = 'Stopped';
+                        showToast('Screen sharing band kar di gayi', 'error');
+                    };
+                }
+            }
+        }
+
+        // Fallback Simulated Phone Screen Canvas Stream (so user can test cursor over a live stream even on restricted mobile browsers)
+        function createSimulatedPhoneStream() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 720;
+            canvas.height = 1280;
+            const ctx = canvas.getContext('2d');
+
+            let frame = 0;
+            function drawMockPhone() {
+                frame++;
+                // Background
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Top Status Bar
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(0, 0, canvas.width, 60);
+                ctx.fillStyle = '#facc15';
+                ctx.font = 'bold 24px sans-serif';
+                ctx.fillText('SIMULATED PHONE 1 DISPLAY (DEMO)', 30, 38);
+
+                // Interactive App Grid Mockup
+                const colors = ['#dc2626', '#eab308', '#2563eb', '#16a34a', '#9333ea', '#ea580c'];
+                const labels = ['Settings', 'Gallery', 'Browser', 'YouTube', 'Files', 'Messages'];
+                for (let i = 0; i < 6; i++) {
+                    const col = i % 3;
+                    const row = Math.floor(i / 3);
+                    const x = 65 + col * 215;
+                    const y = 140 + row * 220;
+
+                    ctx.fillStyle = colors[i];
+                    ctx.beginPath();
+                    ctx.roundRect(x, y, 160, 160, 32);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 24px sans-serif';
+                    ctx.fillText(labels[i], x + 25, y + 192);
+                }
+
+                // Live Pulse Animation Bar at Bottom
+                ctx.fillStyle = '#1e293b';
+                ctx.beginPath();
+                ctx.roundRect(50, 650, 620, 480, 28);
+                ctx.fill();
+
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = 'bold 28px sans-serif';
+                ctx.fillText('Browser Note:', 85, 715);
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '22px sans-serif';
+                ctx.fillText('Aapke mobile browser ne direct screen', 85, 765);
+                ctx.fillText('capture block kiya hai, isliye yeh live', 85, 800);
+                ctx.fillText('demo screen stream ho rahi hai.', 85, 835);
+                ctx.fillStyle = '#facc15';
+                ctx.fillText('Phone 1 ke touchpad se cursor hilayein!', 85, 900);
+
+                // Animated wave
+                const pulseX = 85 + ((frame * 4) % 540);
+                ctx.fillStyle = '#ef4444';
+                ctx.fillRect(pulseX, 960, 40, 12);
+
+                requestAnimationFrame(drawMockPhone);
+            }
+            drawMockPhone();
+            return canvas.captureStream(30);
+        }
+
+        // Send Touchpad Command to Phone 2
+        function sendPayload(payload) {
+            if (dataConn && dataConn.open) {
+                dataConn.send(payload);
+            }
+        }
+
+        function sendCenterCursor() {
+            sendPayload({ type: 'center' });
+            showToast('Cursor centered on Phone 2', 'info');
+        }
+
+        function sendScroll(dy) {
+            sendPayload({ type: 'scroll', dy });
+        }
+
+        // --- TOUCHPAD GESTURE & BUTTON EVENT BINDINGS ---
+        document.addEventListener('DOMContentLoaded', () => {
+            const trackpad = document.getElementById('trackpad-area');
+            const scrollStrip = document.getElementById('scroll-strip-area');
+            const fingerDot = document.getElementById('finger-indicator');
+            const sensSlider = document.getElementById('sensitivity-slider');
+            const sensVal = document.getElementById('sensitivity-val');
+            const btnLeft = document.getElementById('btn-left-click');
+            const btnRight = document.getElementById('btn-right-click');
+
+            // Sensitivity display update
+            sensSlider.addEventListener('input', () => {
+                sensVal.textContent = parseFloat(sensSlider.value).toFixed(1) + 'x';
+            });
+
+            // Tactile Left & Right Click Buttons
+            const triggerLeftClick = (e) => {
+                if (e) e.preventDefault();
+                sendPayload({ type: 'click', button: 'left' });
+                if (navigator.vibrate) navigator.vibrate(18);
+            };
+
+            const triggerRightClick = (e) => {
+                if (e) e.preventDefault();
+                sendPayload({ type: 'click', button: 'right' });
+                if (navigator.vibrate) navigator.vibrate([15, 30, 15]);
+            };
+
+            btnLeft.addEventListener('touchstart', triggerLeftClick, { passive: false });
+            btnLeft.addEventListener('mousedown', triggerLeftClick);
+
+            btnRight.addEventListener('touchstart', triggerRightClick, { passive: false });
+            btnRight.addEventListener('mousedown', triggerRightClick);
+
+            // Trackpad Touch Events (passive: false prevents page scrolling)
+            trackpad.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                maxTouches = Math.max(maxTouches, e.touches.length);
+                if (e.touches.length === 1) {
+                    const touch = e.touches[0];
+                    lastTouchX = touch.clientX;
+                    lastTouchY = touch.clientY;
+                    touchStartTime = Date.now();
+                    touchMoved = false;
+                    updateFingerDot(touch, trackpad, true);
+                }
+            }, { passive: false });
+
+            trackpad.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                if (e.touches.length === 1 && lastTouchX !== null) {
+                    const touch = e.touches[0];
+                    const sensitivity = parseFloat(sensSlider.value);
+                    const rawDx = touch.clientX - lastTouchX;
+                    const rawDy = touch.clientY - lastTouchY;
+
+                    if (Math.abs(rawDx) > 2 || Math.abs(rawDy) > 2) {
+                        touchMoved = true;
+                    }
+
+                    // Normalize delta relative to trackpad size & sensitivity
+                    const rect = trackpad.getBoundingClientRect();
+                    const dx = (rawDx / rect.width) * 100 * sensitivity;
+                    const dy = (rawDy / rect.height) * 100 * sensitivity;
+
+                    sendPayload({ type: 'move', dx, dy });
+
+                    lastTouchX = touch.clientX;
+                    lastTouchY = touch.clientY;
+                    updateFingerDot(touch, trackpad, true);
+                } else if (e.touches.length === 2 && lastTouchY !== null) {
+                    // Two-finger vertical drag also scrolls!
+                    const touch = e.touches[0];
+                    const rawDy = touch.clientY - lastTouchY;
+                    if (Math.abs(rawDy) > 2) {
+                        touchMoved = true;
+                        sendPayload({ type: 'scroll', dy: rawDy * 2 });
+                    }
+                    lastTouchY = touch.clientY;
+                }
+            }, { passive: false });
+
+            trackpad.addEventListener('touchend', (e) => {
+                e.preventDefault();
+                if (e.touches.length === 0) {
+                    const tapDuration = Date.now() - touchStartTime;
+                    // Tap gesture detection
+                    if (!touchMoved && tapDuration < 260) {
+                        if (maxTouches === 1) {
+                            triggerLeftClick();
+                        } else if (maxTouches >= 2) {
+                            triggerRightClick();
+                        }
+                    }
+                    lastTouchX = null;
+                    lastTouchY = null;
+                    maxTouches = 0;
+                    fingerDot.classList.add('hidden');
+                }
+            }, { passive: false });
+
+            // Desktop Mouse Fallback on Trackpad (for testing on PC)
+            let isMouseDown = false;
+            trackpad.addEventListener('mousedown', (e) => {
+                isMouseDown = true;
+                lastTouchX = e.clientX;
+                lastTouchY = e.clientY;
+            });
+            window.addEventListener('mousemove', (e) => {
+                if (!isMouseDown || currentRole !== 'host') return;
+                const sensitivity = parseFloat(sensSlider.value);
+                const rect = trackpad.getBoundingClientRect();
+                const dx = ((e.clientX - lastTouchX) / rect.width) * 100 * sensitivity;
+                const dy = ((e.clientY - lastTouchY) / rect.height) * 100 * sensitivity;
+                sendPayload({ type: 'move', dx, dy });
+                lastTouchX = e.clientX;
+                lastTouchY = e.clientY;
+            });
+            window.addEventListener('mouseup', () => { isMouseDown = false; });
+
+            // Vertical Scroll Strip Touch Events
+            scrollStrip.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                if (e.touches.length === 1) {
+                    lastScrollY = e.touches[0].clientY;
+                }
+            }, { passive: false });
+
+            scrollStrip.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                if (e.touches.length === 1 && lastScrollY !== null) {
+                    const currentY = e.touches[0].clientY;
+                    const dy = (currentY - lastScrollY) * 2.5;
+                    sendPayload({ type: 'scroll', dy });
+                    lastScrollY = currentY;
+                }
+            }, { passive: false });
+
+            scrollStrip.addEventListener('touchend', (e) => {
+                e.preventDefault();
+                lastScrollY = null;
+            }, { passive: false });
+        });
+
+        function updateFingerDot(touch, container, visible) {
+            const fingerDot = document.getElementById('finger-indicator');
+            if (!visible) {
+                fingerDot.classList.add('hidden');
+                return;
+            }
+            const rect = container.getBoundingClientRect();
+            const x = touch.clientX - rect.left;
+            const y = touch.clientY - rect.top;
+            fingerDot.style.left = `${x}px`;
+            fingerDot.style.top = `${y}px`;
+            fingerDot.classList.remove('hidden');
+        }
+
+        // ==================== PHONE 2: MONITOR & VIRTUAL CURSOR LOGIC ====================
+        function connectToHost() {
+            const codeInput = document.getElementById('input-room-code').value.trim();
+            const statusEl = document.getElementById('monitor-connect-status');
+
+            if (codeInput.length !== 4 || isNaN(codeInput)) {
+                statusEl.innerHTML = `<span class="text-crimson-400 font-semibold">Kripya sahi 4-digit code daalein!</span>`;
+                return;
+            }
+
+            statusEl.innerHTML = `<span class="text-gold-400">Room ${codeInput} se connect ho raha hai...</span>`;
+
+            peer = new Peer({ debug: 1 });
+
+            peer.on('open', () => {
+                const targetPeerId = PEER_PREFIX + codeInput;
+                dataConn = peer.connect(targetPeerId, { reliable: true });
+
+                dataConn.on('open', () => {
+                    showToast('Connected to Phone 1!', 'info');
+                    showScreen('screen-monitor-view');
+                    cursorX = 50;
+                    cursorY = 50;
+                    updateCursorPosition();
+                });
+
+                dataConn.on('data', (data) => {
+                    handleIncomingControlData(data);
+                });
+
+                dataConn.on('close', () => {
+                    showToast('Host disconnected', 'error');
+                    resetToHome();
+                });
+            });
+
+            // Receive Live Screen Video Call from Phone 1
+            peer.on('call', (call) => {
+                mediaConn = call;
+                call.answer(); // Answer with no local stream (receive-only)
+                call.on('stream', (remoteStream) => {
+                    const videoEl = document.getElementById('remote-video');
+                    videoEl.srcObject = remoteStream;
+                    document.getElementById('video-waiting-overlay').classList.add('hidden');
+                    showToast('Live Screen Feed Received!', 'info');
+                });
+            });
+
+            peer.on('error', (err) => {
+                console.error('Monitor PeerJS Error:', err);
+                statusEl.innerHTML = `<span class="text-crimson-400">Connection failed (${err.type}). Code check karein.</span>`;
+            });
+        }
+
+        // Process Touchpad Movements, Clicks & Scrolls on Phone 2
+        function handleIncomingControlData(data) {
+            if (!data || !data.type) return;
+
+            if (data.type === 'move') {
+                cursorX = Math.max(0, Math.min(100, cursorX + data.dx));
+                cursorY = Math.max(0, Math.min(100, cursorY + data.dy));
+                updateCursorPosition();
+            } 
+            else if (data.type === 'center') {
+                cursorX = 50;
+                cursorY = 50;
+                updateCursorPosition();
+            } 
+            else if (data.type === 'click') {
+                spawnClickRipple(data.button);
+            } 
+            else if (data.type === 'scroll') {
+                showScrollIndicator(data.dy);
+            }
+        }
+
+        function updateCursorPosition() {
+            const cursorEl = document.getElementById('virtual-cursor');
+            cursorEl.style.left = `${cursorX}%`;
+            cursorEl.style.top = `${cursorY}%`;
+        }
+
+        function spawnClickRipple(buttonType) {
+            const stage = document.getElementById('monitor-stage');
+            const ripple = document.createElement('div');
+            ripple.className = `click-ripple ${buttonType === 'right' ? 'ripple-right' : 'ripple-left'}`;
+            ripple.style.left = `${cursorX}%`;
+            ripple.style.top = `${cursorY}%`;
+            stage.appendChild(ripple);
+
+            // Subtle cursor scale punch
+            const cursorEl = document.getElementById('virtual-cursor');
+            cursorEl.style.transform = 'scale(0.8)';
+            setTimeout(() => { cursorEl.style.transform = 'scale(1)'; }, 110);
+
+            setTimeout(() => ripple.remove(), 600);
+        }
+
+        function showScrollIndicator(dy) {
+            const badge = document.getElementById('monitor-scroll-badge');
+            badge.textContent = dy < 0 ? 'SCROLL ↑' : 'SCROLL ↓';
+            badge.classList.remove('hidden');
+
+            clearTimeout(scrollBadgeTimeout);
+            scrollBadgeTimeout = setTimeout(() => {
+                badge.classList.add('hidden');
+            }, 600);
+        }
+
+        function toggleFullScreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(() => {});
+            } else {
+                document.exitFullscreen().catch(() => {});
+            }
+        }
+    </script>
+</body>
+</html>
